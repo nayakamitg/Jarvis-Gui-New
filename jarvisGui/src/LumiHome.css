@@ -1,0 +1,292 @@
+/* ===== Ported from the Claude Design component `Lumi Home AI.dc.html` helmet ===== */
+@property --bd {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.lumi-root * {
+  box-sizing: border-box;
+}
+.lumi-root a {
+  color: #8b6cff;
+  text-decoration: none;
+}
+.lumi-root a:hover {
+  color: #a892ff;
+}
+
+@keyframes lumiSpin {
+  to {
+    --bd: 360deg;
+  }
+}
+@keyframes lumiPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.7);
+  }
+}
+@keyframes lumiFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+@keyframes lumiGlow {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.lumi-root ::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* Pulsing ring on the mic button while voice-reactive is active. */
+@keyframes lumiMicPulse {
+  0% {
+    box-shadow: 0 6px 20px rgba(224, 54, 79, 0.55), 0 0 0 0 rgba(224, 54, 79, 0.5);
+  }
+  70% {
+    box-shadow: 0 6px 20px rgba(224, 54, 79, 0.55), 0 0 0 12px rgba(224, 54, 79, 0);
+  }
+  100% {
+    box-shadow: 0 6px 20px rgba(224, 54, 79, 0.55), 0 0 0 0 rgba(224, 54, 79, 0);
+  }
+}
+.lumi-mic-live {
+  animation: lumiMicPulse 1.4s ease-out infinite;
+}
+
+/* ===== Animated conic-gradient rotating borders (replaces DC `style-before`) ===== */
+.lumi-border {
+  position: relative;
+}
+.lumi-border::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.lumi-b-logo::before {
+  border-radius: 20px;
+  padding: 1.4px;
+  background: conic-gradient(
+    from var(--bd),
+    transparent 0%,
+    #7c5cff 20%,
+    #35d0ff 40%,
+    transparent 60%,
+    transparent 100%
+  );
+  animation: lumiSpin 5s linear infinite;
+}
+
+.lumi-b-pill::before {
+  border-radius: 16px;
+  padding: 1.2px;
+  background: conic-gradient(
+    from var(--bd),
+    transparent 0%,
+    var(--glow) 25%,
+    transparent 50%,
+    transparent 100%
+  );
+  animation: lumiSpin 6s linear infinite;
+}
+
+.lumi-b-ask::before {
+  border-radius: 20px;
+  padding: 1.6px;
+  background: conic-gradient(from var(--bd), #7c5cff, #35d0ff, #7c5cff, #35d0ff, #7c5cff);
+  animation: lumiSpin 4s linear infinite;
+}
+
+.lumi-b-max::before {
+  border-radius: 20px;
+  padding: 1.4px;
+  background: conic-gradient(
+    from var(--bd),
+    transparent 0%,
+    #35d0ff 25%,
+    #7c5cff 50%,
+    transparent 75%
+  );
+  animation: lumiSpin 4.5s linear infinite;
+}
+
+.lumi-b-suggest::before {
+  border-radius: 20px;
+  padding: 1.3px;
+  background: conic-gradient(
+    from var(--bd),
+    transparent 0%,
+    #7c5cff 30%,
+    transparent 60%,
+    transparent 100%
+  );
+  animation: lumiSpin 7s linear infinite;
+}
+
+/* ===== Hover states (replaces DC `style-hover`) ===== */
+.lumi-hover-soft:hover {
+  background: rgba(255, 255, 255, 0.05) !important;
+}
+.lumi-hover-strong:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+.lumi-hover-bright:hover {
+  filter: brightness(1.2);
+}
+
+/* ===== image-slot replacement ===== */
+.lumi-img-slot {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.lumi-img-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 12px;
+  color: #6d7284;
+  background:
+    radial-gradient(120% 120% at 30% 20%, rgba(124, 92, 255, 0.18), transparent 60%),
+    linear-gradient(160deg, #10111c, #05060d);
+}
+
+/* ===== Responsive rules ported from the design helmet ===== */
+html,
+body {
+  height: 100%;
+}
+@media (max-width: 1280px) {
+  .lumi-grid {
+    grid-template-columns: 200px 1fr 290px !important;
+  }
+  .lumi-logo {
+    width: 300px !important;
+  }
+}
+@media (max-width: 1080px) {
+  .lumi-root {
+    height: auto !important;
+    min-height: 100vh;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+  }
+  .lumi-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .lumi-header {
+    flex-wrap: wrap !important;
+    height: auto !important;
+    width: 100% !important;
+  }
+  .lumi-logo {
+    width: auto !important;
+    flex: 1;
+    min-width: 260px;
+    height: 70px !important;
+  }
+  .lumi-nav {
+    order: 3;
+    width: 100%;
+    margin: 0 !important;
+    height: auto !important;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .lumi-nav > div {
+    width: auto !important;
+    flex: 1;
+    min-width: 90px;
+    padding: 10px 6px !important;
+  }
+  .lumi-topright {
+    height: 70px !important;
+  }
+  .lumi-side {
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    height: auto !important;
+    width: 100% !important;
+  }
+  .lumi-side > div:first-child {
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    height: auto !important;
+    width: 100% !important;
+  }
+  .lumi-side > div:first-child > div {
+    flex: 1;
+    min-width: 150px;
+    width: auto !important;
+  }
+  .lumi-center {
+    order: 1;
+  }
+  .lumi-right {
+    order: 2;
+  }
+  .lumi-scene {
+    min-height: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+  }
+  .lumi-energy,
+  .lumi-favs {
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: auto !important;
+    height: auto !important;
+  }
+  .lumi-orb {
+    display: none !important;
+  }
+}
+@media (max-width: 640px) {
+  .lumi-header {
+    gap: 10px !important;
+  }
+  .lumi-logo {
+    min-width: 0;
+    width: 100% !important;
+  }
+  .lumi-topright {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .lumi-favs > div > div:last-child {
+    grid-template-columns: 1fr 1fr !important;
+  }
+}
