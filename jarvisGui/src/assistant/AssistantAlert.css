@@ -1,0 +1,255 @@
+/**
+ * Reminder alert cards.
+ *
+ * Follows the LumiHome language: near-black glass, purple (#8b6cff) accent,
+ * amber for a reminder coming due and red for one that was missed. Stacked
+ * bottom-left so they do not sit under the activity panel, which is docked to
+ * the right and is where the user is most likely to be reading.
+ */
+
+.reminder-alerts {
+  position: fixed;
+  left: 24px;
+  bottom: 24px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 10px;
+  width: 380px;
+  max-width: calc(100vw - 48px);
+  font-family: 'Manrope', system-ui, sans-serif;
+  pointer-events: none;
+  /* Cards stay until dismissed, so a day away can pile up more than fits.
+     Scroll the stack rather than letting it grow off the top of the screen. */
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.reminder-alert {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 14px 14px 16px;
+  border-radius: 16px;
+  color: #eef0f7;
+  background: linear-gradient(140deg, rgba(24, 18, 8, 0.97), rgba(8, 8, 14, 0.98));
+  border: 1px solid rgba(245, 183, 74, 0.38);
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(245, 183, 74, 0.08) inset;
+  backdrop-filter: blur(18px);
+  animation: reminder-alert-in 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reminder-alert--missed-reminder,
+.reminder-alert--task-failed,
+.reminder-alert--app {
+  background: linear-gradient(140deg, rgba(28, 10, 12, 0.97), rgba(8, 8, 14, 0.98));
+  border-color: rgba(255, 107, 107, 0.4);
+}
+
+/* A finished task is good news, and should not wear the amber of something
+   coming due or the red of something broken. */
+.reminder-alert--task {
+  background: linear-gradient(140deg, rgba(9, 26, 22, 0.97), rgba(8, 8, 14, 0.98));
+  border-color: rgba(74, 222, 168, 0.34);
+}
+
+@keyframes reminder-alert-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reminder-alert {
+    animation: none;
+  }
+}
+
+/* --- glyph --- */
+
+.reminder-alert__glyph {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  font-size: 15px;
+  line-height: 1;
+  background: rgba(245, 183, 74, 0.14);
+  border: 1px solid rgba(245, 183, 74, 0.3);
+  /* Draws the eye without being a second animation competing with the card. */
+  animation: reminder-alert-pulse 2.4s ease-in-out infinite;
+}
+.reminder-alert--task .reminder-alert__glyph {
+  background: rgba(74, 222, 168, 0.14);
+  border-color: rgba(74, 222, 168, 0.32);
+  color: #7ef0c4;
+  animation: none;
+}
+.reminder-alert--missed-reminder .reminder-alert__glyph,
+.reminder-alert--task-failed .reminder-alert__glyph,
+.reminder-alert--app .reminder-alert__glyph {
+  background: rgba(255, 107, 107, 0.14);
+  border-color: rgba(255, 107, 107, 0.32);
+  color: #ff9b9b;
+  font-weight: 800;
+  animation: none;
+}
+
+@keyframes reminder-alert-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 183, 74, 0.32);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(245, 183, 74, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reminder-alert__glyph {
+    animation: none;
+  }
+}
+
+/* --- text --- */
+
+.reminder-alert__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.reminder-alert__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: #f5b74a;
+}
+.reminder-alert--missed-reminder .reminder-alert__label,
+.reminder-alert--task-failed .reminder-alert__label,
+.reminder-alert--app .reminder-alert__label {
+  color: #ff8b8b;
+}
+.reminder-alert--task .reminder-alert__label {
+  color: #7ef0c4;
+}
+
+.reminder-alert__time {
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: #8a90a6;
+}
+
+.reminder-alert__message {
+  margin: 5px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  /* A long reminder wraps rather than stretching the card off screen. */
+  overflow-wrap: anywhere;
+}
+
+/* --- the offer --- */
+
+.reminder-alert__act {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.1px;
+  text-align: left;
+  color: #d8c9ff;
+  background: rgba(139, 108, 255, 0.16);
+  border: 1px solid rgba(139, 108, 255, 0.38);
+  transition: all 0.15s;
+}
+.reminder-alert__act:hover {
+  color: #fff;
+  background: rgba(139, 108, 255, 0.3);
+  border-color: rgba(139, 108, 255, 0.6);
+}
+.reminder-alert__act span {
+  opacity: 0.65;
+}
+
+/* --- speaking indicator --- */
+
+.reminder-alert__speaking {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 10px;
+}
+.reminder-alert__speaking i {
+  width: 2px;
+  height: 4px;
+  border-radius: 1px;
+  background: currentColor;
+  animation: reminder-alert-bars 0.9s ease-in-out infinite;
+}
+.reminder-alert__speaking i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.reminder-alert__speaking i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes reminder-alert-bars {
+  0%,
+  100% {
+    height: 3px;
+    opacity: 0.5;
+  }
+  50% {
+    height: 10px;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reminder-alert__speaking i {
+    animation: none;
+    height: 7px;
+  }
+}
+
+/* --- dismiss --- */
+
+.reminder-alert__dismiss {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  color: #8a90a6;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: all 0.15s;
+}
+.reminder-alert__dismiss:hover {
+  color: #eef0f7;
+  background: rgba(255, 255, 255, 0.1);
+}

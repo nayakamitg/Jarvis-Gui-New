@@ -1,7 +1,11 @@
-import type { CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import lumiAvatar from './assets/lumi-avatar.webp'
 import ParticleSphere from './ParticleSphere'
 import { useMicLevel } from './useMicLevel'
+import ActivityPanel from './assistant/ActivityPanel'
+import { AssistantAlerts } from './assistant/AssistantAlert'
+import { useAssistant } from './assistant/useAssistant'
+import { useConversation } from './assistant/useConversation'
 import './LumiHome.css'
 
 /**
@@ -42,15 +46,6 @@ function Svg({ html, style }: { html: string; style?: CSSProperties }) {
 }
 
 // --- Data (mirrors the DC component's renderVals). ---
-const nav = [
-  { label: 'Dashboard', icon: 'grid', color: '#8b6cff', bg: 'rgba(139,108,255,0.14)' },
-  { label: 'Rooms', icon: 'home', color: '#9aa0b6', bg: 'transparent' },
-  { label: 'Automation', icon: 'auto', color: '#9aa0b6', bg: 'transparent' },
-  { label: 'Energy', icon: 'energy', color: '#9aa0b6', bg: 'transparent' },
-  { label: 'Security', icon: 'sec', color: '#9aa0b6', bg: 'transparent' },
-  { label: 'Settings', icon: 'set', color: '#9aa0b6', bg: 'transparent' },
-]
-
 const side = [
   { label: 'Overview', icon: 'home', color: '#fff', weight: 700, bg: 'linear-gradient(100deg,rgba(139,108,255,0.28),rgba(91,63,240,0.14))', bd: 'rgba(139,108,255,0.35)', isNew: false },
   { label: 'Devices', icon: 'devices', color: '#b3b9cf', weight: 500, bg: 'transparent', bd: 'transparent', isNew: false },
@@ -61,12 +56,6 @@ const side = [
   { label: 'Notifications', icon: 'notif', color: '#b3b9cf', weight: 500, bg: 'transparent', bd: 'transparent', isNew: false },
 ]
 
-const pills = [
-  { icon: 'pwr', glow: '#34d399', iconBg: 'rgba(52,211,153,0.14)', big: '12', unit: 'Devices On', sub: '' },
-  { icon: 'auto', glow: '#8b6cff', iconBg: 'rgba(139,108,255,0.14)', big: '6', unit: 'Automations', sub: 'Active' },
-  { icon: 'sec', glow: '#35d0ff', iconBg: 'rgba(53,208,255,0.14)', big: '', unit: 'Security', sub: 'Armed' },
-  { icon: 'house', glow: '#f5b74a', iconBg: 'rgba(245,183,74,0.14)', big: '', unit: 'All Rooms', sub: 'Normal' },
-]
 
 const breakdown = [
   { label: 'AC', pct: '45%', color: '#8b6cff' },
@@ -89,6 +78,19 @@ const shortcuts = [
   { label: "I'm Home", icon: 'house', color: '#35d0ff', bg: 'rgba(53,208,255,0.12)', bd: 'rgba(53,208,255,0.3)' },
 ]
 
+// Who the page is for. One constant because it is shown twice — the greeting
+// said AMIT while the card two elements away said "Hey, Arjun", which is the
+// kind of thing that reads as someone else's screenshot.
+const USER_NAME = import.meta.env.VITE_USER_NAME ?? 'Amit'
+
+/** Greet by the actual hour: "Good Evening" was hardcoded, so it was wrong at 9am. */
+function greeting(now: Date = new Date()): string {
+  const hour = now.getHours()
+  if (hour < 12) return 'Good Morning'
+  if (hour < 17) return 'Good Afternoon'
+  return 'Good Evening'
+}
+
 // Reusable glass-panel base.
 const glass: CSSProperties = {
   background: 'transparent',
@@ -100,23 +102,241 @@ const glass: CSSProperties = {
 export default function LumiHome() {
   const { listening, error: micError, toggle: toggleMic, analyserRef, bufRef } = useMicLevel()
 
+  // Live backend state: one WebSocket for the page, REST for the lists.
+  const assistant = useAssistant()
+
+  // Live weather. The header it used to sit in is gone; the widget itself
+  // stayed, and now rides at the top of the greeting row.
+  const [weatherData, setWeatherData] = useState<any>(null)
+  const [weatherDropdownOpen, setWeatherDropdownOpen] = useState(false)
+  const weatherDropdownRef = useRef<HTMLDivElement>(null)
+
+  const [activeSliderIndex, setActiveSliderIndex] = useState(0)
+  const [isSliderHovered, setIsSliderHovered] = useState(false)
+
+  useEffect(() => {
+    if (isSliderHovered) return
+    const interval = setInterval(() => {
+      setActiveSliderIndex(prev => (prev + 1) % 3)
+    }, 5000)
+    return () => clearInterval(interval)
+  }, [isSliderHovered])
+
+  // Click anywhere else and the details close.
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (weatherDropdownRef.current && !weatherDropdownRef.current.contains(event.target as Node)) {
+        setWeatherDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
+
+  useEffect(() => {
+    fetch(
+      'https://api.open-meteo.com/v1/forecast?latitude=19.0760&longitude=72.8777&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code&timezone=auto',
+    )
+      .then((res) => res.json())
+      .then((data) => setWeatherData(data))
+      .catch((err) => console.error('Failed to fetch weather data:', err))
+  }, [])
+
+  // Typing and speaking both go to the same agent loop and share one
+  // conversation, so you can ask aloud and follow up by typing.
+  const conversation = useConversation()
+
+  // The exchange itself lives in the activity panel, so starting a turn from
+  // here opens it on the Chat tab — otherwise you would ask and see nothing.
+  // Bumped rather than boolean so a second ask re-focuses the tab.
+  const [focusChat, setFocusChat] = useState(0)
+
+  // The panel used to be mounted `open={true}` with an empty onToggle, so its
+  // close button did nothing and the "Open activity" pill called a setter that
+  // did not exist — a ReferenceError on click rather than a dead button.
+  const [panelOpen, setPanelOpen] = useState(true)
+
+  const revealConversation = useCallback(() => {
+    setFocusChat((n) => n + 1)
+  }, [])
+
+  // --- what drives the sphere -------------------------------------------
+  //
+  // While the assistant is talking the sphere follows its voice; the rest of
+  // the time it follows the mic, if the mic is even on. Speaking wins when
+  // both are live, because an open mic hears the speakers and would double
+  // every syllable.
+  //
+  // The switch happens *inside* these ref objects rather than by handing the
+  // sphere a different prop: its render loop reads `.current` every frame but
+  // captures the ref itself once, so a new prop would be ignored until the
+  // scene rebuilt — and rebuilding 16k particles mid-sentence is a visible
+  // hitch. A getter is read fresh on every frame instead.
+  const speaking = conversation.status === 'speaking'
+  const speakingRef = useRef(speaking)
+  useEffect(() => {
+    speakingRef.current = speaking
+  }, [speaking])
+
+  const sphereAnalyserRef = useMemo(
+    () => ({
+      get current() {
+        return speakingRef.current ? conversation.voiceAnalyserRef.current : analyserRef.current
+      },
+    }),
+    [analyserRef, conversation.voiceAnalyserRef],
+  )
+
+  const sphereBufRef = useMemo(
+    () => ({
+      get current() {
+        return speakingRef.current ? conversation.voiceBufRef.current : bufRef.current
+      },
+    }),
+    [bufRef, conversation.voiceBufRef],
+  )
+
+  /**
+   * Push to talk: first press records, second press sends.
+   *
+   * The scene's audio-reactive visualiser is toggled alongside, so the sphere
+   * responds while you speak. They are separate microphone streams — the
+   * visualiser only ever reads levels, and the recorder is what gets sent.
+   */
+  const toggleVoice = useCallback(async () => {
+    if (conversation.recorder.recording) {
+      if (listening) toggleMic()
+      revealConversation()
+      await conversation.stopRecording()
+      return
+    }
+    if (!listening) toggleMic()
+    await conversation.startRecording()
+  }, [conversation, listening, revealConversation, toggleMic])
+
+  const pendingTasks = assistant.tasks.filter((t) => t.status === 'pending')
+  const runningTasks = assistant.tasks.filter((t) => t.status === 'running')
+  const dueReminders = assistant.reminders.filter((r) => r.status === 'scheduled')
+
+  // The four header pills now report the assistant, not mock smart-home data.
+  const livePills = [
+    {
+      icon: 'pwr',
+      glow: assistant.connection === 'live' ? '#34d399' : '#ff6b6b',
+      iconBg:
+        assistant.connection === 'live' ? 'rgba(52,211,153,0.14)' : 'rgba(255,107,107,0.14)',
+      big: String(assistant.health?.tools ?? 0),
+      unit: 'Tools',
+      sub: assistant.connection === 'live' ? 'Online' : 'Offline',
+    },
+    {
+      icon: 'auto',
+      glow: '#8b6cff',
+      iconBg: 'rgba(139,108,255,0.14)',
+      big: String(runningTasks.length),
+      unit: 'Running',
+      sub: `${pendingTasks.length} pending`,
+    },
+    {
+      icon: 'routines',
+      glow: '#35d0ff',
+      iconBg: 'rgba(53,208,255,0.14)',
+      big: String(dueReminders.length),
+      unit: 'Reminders',
+      sub: 'Scheduled',
+    },
+    {
+      icon: 'sec',
+      glow: assistant.health?.scheduler_running ? '#34d399' : '#f5b74a',
+      iconBg: assistant.health?.scheduler_running
+        ? 'rgba(52,211,153,0.14)'
+        : 'rgba(245,183,74,0.14)',
+      big: '',
+      unit: 'Scheduler',
+      sub: assistant.health?.scheduler_running ? 'Armed' : 'Down',
+    },
+  ]
+
   return (
     <div
       className="lumi-root"
       style={{
         width: '100vw',
-        height: '100vh',
+        // minHeight, not height: the column below needs about 780px of room,
+        // and on a shorter window `height: 100vh` with `overflow: hidden` did
+        // not shrink the content — it sliced the Favorite Devices card in half
+        // at the bottom of the screen with no way to reach the rest of it.
+        minHeight: '100vh',
         background: '#020204',
         fontFamily: "'Manrope', system-ui, sans-serif",
         color: '#eef0f7',
         padding: '18px',
+        // The panel is 440px of fixed overlay; when it is closed that space is
+        // the page's again.
+        paddingRight: panelOpen ? '440px' : '18px',
         display: 'flex',
         flexDirection: 'column',
         gap: '16px',
         position: 'relative',
-        overflow: 'hidden',
+        // Sideways is still clipped — the sphere and the glows bleed past the
+        // edge by design and must not add a horizontal scrollbar.
+        overflowX: 'hidden',
+        overflowY: 'auto',
       }}
     >
+      {/* A page the assistant wanted to open that the popup blocker stopped.
+          One click is all Chrome needs, so ask for it rather than losing it. */}
+      {assistant.blockedOpens.length > 0 && (
+        <div className="lumi-blocked-opens">
+          {assistant.blockedOpens.map((entry) => (
+            <div key={entry.url} className="lumi-blocked-open">
+              <span>Your browser blocked this from opening:</span>
+              <a
+                href={entry.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => assistant.dismissBlockedOpen(entry.url)}
+              >
+                {entry.url.replace(/^https?:\/\//, '')}
+              </a>
+              <button
+                type="button"
+                onClick={() => assistant.dismissBlockedOpen(entry.url)}
+                aria-label="Dismiss"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Reminders coming due, applications that would not open. The backend
+          has no desktop session to notify from, so this client is the alert. */}
+      <AssistantAlerts
+        alerts={assistant.alerts}
+        onDismiss={assistant.dismissAlert}
+        onAct={(suggestion) => void conversation.send(suggestion)}
+        speak={conversation.voiceReplies}
+      />
+
+      {/* ============ ASSISTANT ACTIVITY PANEL (right side) ============ */}
+      <ActivityPanel
+        open={panelOpen}
+        onToggle={() => setPanelOpen((open) => !open)}
+        connection={assistant.connection}
+        events={assistant.events}
+        tasks={assistant.tasks}
+        reminders={assistant.reminders}
+        conversations={assistant.conversations}
+        activeTool={assistant.activeTool}
+        onClearEvents={assistant.clearEvents}
+        conversation={conversation}
+        focusChat={focusChat}
+        toggleMic={toggleVoice}
+        listening={listening}
+      />
+
       {/* ============ FULL-BLEED BACKGROUND: centered particle sphere ============ */}
       <div style={{ position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
         {/* soft glow behind the sphere */}
@@ -154,9 +374,13 @@ export default function LumiHome() {
             particleCount={16000}
             rotationSpeed={0.4}
             glowIntensity={2.5}
-            audioReactivity={0.45}
-            analyserRef={analyserRef}
-            bufRef={bufRef}
+            // Turned up while speaking: synthesized speech measures around
+            // 0.10 RMS at its peaks against the 0.2-0.3 a mic sees from a
+            // close voice, so matching the mic's gain would leave the sphere
+            // barely moving through the one moment it should look alive.
+            audioReactivity={speaking ? 0.6 : 0.45}
+            analyserRef={sphereAnalyserRef}
+            bufRef={sphereBufRef}
           />
         </div>
       </div>
@@ -172,163 +396,6 @@ export default function LumiHome() {
         }}
       />
 
-      {/* ================= HEADER ================= */}
-      <div
-        className="lumi-header"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '16px',
-          height: '74px',
-          flex: '0 0 auto',
-          position: 'relative',
-          zIndex: 1,
-        }}
-      >
-        {/* Logo card */}
-        <div
-          className="lumi-logo lumi-border lumi-b-logo"
-          style={{
-            position: 'relative',
-            width: '288px',
-            height: '64px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '16px',
-            padding: '0 22px',
-            borderRadius: '20px',
-            ...glass,
-          }}
-        >
-          <div
-            style={{
-              width: '35px',
-              height: '34px',
-              borderRadius: '13px',
-              background: 'linear-gradient(150deg,#8b6cff,#5b3ff0)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 6px 22px rgba(123,92,255,.5)',
-            }}
-          >
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
-              <rect x="4" y="6" width="16" height="12" rx="4" stroke="#fff" strokeWidth="1.7" />
-              <circle cx="9" cy="12" r="1.5" fill="#fff" />
-              <circle cx="15" cy="12" r="1.5" fill="#fff" />
-              <path d="M12 6V3M9 3h6" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" />
-            </svg>
-          </div>
-          <div style={{ fontSize: '20px', fontWeight: 800, letterSpacing: '-.3px' }}>
-            Home<span style={{ color: 'rgb(139, 108, 255)' }}>OS</span>
-          </div>
-        </div>
-
-        {/* Nav */}
-        <div
-          className="lumi-nav"
-          style={{
-            margin: '0 auto',
-            height: '100%',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '8px',
-            borderRadius: '20px',
-            ...glass,
-          }}
-        >
-          {nav.map((n) => (
-            <div
-              key={n.label}
-              className="lumi-hover-soft"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '5px',
-                width: '82px',
-                height: '46px',
-                borderRadius: '14px',
-                cursor: 'pointer',
-                background: n.bg,
-              }}
-            >
-              <div style={{ color: n.color, display: 'flex' }}>
-                <Svg html={ICONS[n.icon]} />
-              </div>
-              <span style={{ fontSize: '12.5px', fontWeight: 600, color: n.color }}>{n.label}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Bell + weather */}
-        <div className="lumi-topright" style={{ display: 'flex', alignItems: 'center', gap: '14px', height: '100%' }}>
-          <div
-            style={{
-              position: 'relative',
-              width: '48px',
-              height: '70px',
-              borderRadius: '18px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              ...glass,
-            }}
-          >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-              <path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9" stroke="#c9cee0" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M13.7 21a2 2 0 01-3.4 0" stroke="#c9cee0" strokeWidth="1.7" strokeLinecap="round" />
-            </svg>
-            <div
-              style={{
-                position: 'absolute',
-                top: '16px',
-                right: '14px',
-                width: '14px',
-                height: '16px',
-                borderRadius: '50%',
-                background: 'linear-gradient(#ff5d73,#e0364f)',
-                border: '2px solid #0a0b12',
-                fontSize: '10px',
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              3
-            </div>
-          </div>
-          <div
-            style={{
-              width: '212px',
-              height: '46px',
-              padding: '0 18px',
-              borderRadius: '18px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '14px',
-              cursor: 'pointer',
-              ...glass,
-            }}
-          >
-            <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
-              <circle cx="9" cy="9" r="4" fill="#ffcf5c" />
-              <path d="M14 16a4 4 0 100-8 5 5 0 00-9 1.5A3.5 3.5 0 006 16h8z" fill="#c9cee0" />
-            </svg>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: '22px', fontWeight: 800, lineHeight: 1 }}>23°C</div>
-              <div style={{ fontSize: '13px', color: '#8a90a6', marginTop: '3px' }}>Mumbai</div>
-            </div>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <path d="M6 9l6 6 6-6" stroke="#8a90a6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </div>
-        </div>
-      </div>
 
       {/* ================= BODY GRID ================= */}
       <div
@@ -336,7 +403,7 @@ export default function LumiHome() {
         style={{
           flex: 1,
           display: 'grid',
-          gridTemplateColumns: '230px 1fr 340px',
+          gridTemplateColumns: '230px 1fr',
           gap: '16px',
           minHeight: 0,
           position: 'relative',
@@ -355,6 +422,59 @@ export default function LumiHome() {
             ...glass,
           }}
         >
+          {/* Max AI, where the HomeOS logo used to be. It carries the state
+              the removed card carried: the ring turns red while the mic is
+              open, and a microphone that refused to start says so here rather
+              than nowhere. */}
+          <div
+            title={micError ?? (listening ? 'Listening' : 'Max AI · online')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              padding: '2px 4px 12px',
+              borderBottom: '1px solid rgba(255,255,255,0.06)',
+            }}
+          >
+            <div
+              style={{
+                width: '42px',
+                height: '42px',
+                flex: '0 0 auto',
+                borderRadius: '50%',
+                background: 'radial-gradient(circle at 40% 35%, #a892ff, #5b3ff0 60%, #1a1150)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: listening
+                  ? '0 0 0 2px rgba(255,93,115,0.7), 0 6px 20px rgba(255,93,115,0.35)'
+                  : '0 6px 20px rgba(123,92,255,0.45)',
+                animation: listening ? 'lumiGlow 1s ease-in-out infinite' : undefined,
+              }}
+            >
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none">
+                <ellipse className="lumi-eye" cx="8.6" cy="11" rx="2.1" ry="3.3" fill="#eafaff" />
+                <ellipse className="lumi-eye" cx="15.4" cy="11" rx="2.1" ry="3.3" fill="#eafaff" />
+              </svg>
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '15px', fontWeight: 800, letterSpacing: '-.2px' }}>Max AI</div>
+              <div
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  marginTop: '2px',
+                  color: micError ? '#ff8ea3' : listening ? '#ff5d73' : '#34d399',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {micError ? 'Mic unavailable' : listening ? 'Listening' : 'Online'}
+              </div>
+            </div>
+          </div>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
             {side.map((s) => (
               <div
@@ -412,7 +532,7 @@ export default function LumiHome() {
               <img src={lumiAvatar} alt="" className="lumi-img-slot" style={{ borderRadius: '11px' }} />
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: '12px', fontWeight: 700 }}>Hey, Arjun 👋</div>
+              <div style={{ fontSize: '12px', fontWeight: 700 }}>Hey, {USER_NAME} 👋</div>
               <div style={{ fontSize: '10px', color: '#8b6cff', fontWeight: 600 }}>Premium Plan</div>
             </div>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
@@ -423,17 +543,168 @@ export default function LumiHome() {
 
         {/* ---------- CENTER ---------- */}
         <div className="lumi-center" style={{ display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0 }}>
-          {/* greeting */}
+          {/* greeting, with the weather kept from the removed header */}
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px' }}>
           <div>
             <div style={{ fontSize: '29px', fontWeight: 800, letterSpacing: '-.5px' }}>
-              Good Evening, <span style={{ color: '#8b6cff' }}>AMIT</span>
+              {greeting()}, <span style={{ color: '#8b6cff' }}>{USER_NAME.toUpperCase()}</span>
             </div>
-            <div style={{ fontSize: '13px', color: '#9aa0b6', marginTop: '4px' }}>Your home is running perfectly!</div>
+            <div
+              style={{
+                fontSize: '13px',
+                color: '#9aa0b6',
+                marginTop: '4px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span
+                style={{
+                  width: '8px',
+                  height: '8px',
+                  borderRadius: '50%',
+                  flex: 'none',
+                  background:
+                    assistant.connection === 'live'
+                      ? '#34d399'
+                      : assistant.connection === 'connecting'
+                        ? '#f5b74a'
+                        : '#ff6b6b',
+                  boxShadow:
+                    assistant.connection === 'live'
+                      ? '0 0 10px rgba(52,211,153,.85)'
+                      : '0 0 10px rgba(255,107,107,.7)',
+                }}
+              />
+              {assistant.activeTool ? (
+                <span>
+                  Working on <b style={{ color: '#8b6cff' }}>{assistant.activeTool}</b>…
+                </span>
+              ) : assistant.connection === 'live' ? (
+                <span>Assistant online · {assistant.health?.tools ?? 0} tools ready</span>
+              ) : assistant.connection === 'connecting' ? (
+                <span>Connecting to the assistant…</span>
+              ) : (
+                <span>Assistant offline · retrying</span>
+              )}
+              <button
+                onClick={() => setPanelOpen(true)}
+                style={{
+                  background: 'rgba(139,108,255,0.14)',
+                  border: '1px solid rgba(139,108,255,0.34)',
+                  color: '#c7bcff',
+                  borderRadius: '999px',
+                  padding: '3px 11px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  fontFamily: 'inherit',
+                  cursor: 'pointer',
+                }}
+              >
+                Open activity
+              </button>
+            </div>
+          </div>
+
+          <div style={{ position: 'relative' }} ref={weatherDropdownRef}>
+            <div
+              onClick={() => setWeatherDropdownOpen(prev => !prev)}
+              style={{
+                width: '212px',
+                height: '46px',
+                padding: '0 18px',
+                borderRadius: '18px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '14px',
+                cursor: 'pointer',
+                ...glass,
+              }}
+            >
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+                <circle cx="9" cy="9" r="4" fill="#ffcf5c" />
+                <path d="M14 16a4 4 0 100-8 5 5 0 00-9 1.5A3.5 3.5 0 006 16h8z" fill="#c9cee0" />
+              </svg>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: '22px', fontWeight: 800, lineHeight: 1 }}>
+                  {weatherData ? `${Math.round(weatherData.current.temperature_2m)}°C` : '...'}
+                </div>
+                <div style={{ fontSize: '13px', color: '#8a90a6', marginTop: '3px' }}>Mumbai</div>
+              </div>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ transform: weatherDropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}>
+                <path d="M6 9l6 6 6-6" stroke="#8a90a6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </div>
+            {weatherDropdownOpen && weatherData && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '56px',
+                  right: 0,
+                  width: '212px',
+                  padding: '18px',
+                  borderRadius: '20px',
+                  ...glass,
+                  zIndex: 10,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '16px',
+                  background: 'linear-gradient(145deg, rgba(16, 17, 28, 0.95), rgba(10, 11, 20, 0.98))',
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  boxShadow: '0 12px 40px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.08)',
+                  backdropFilter: 'blur(12px)',
+                  WebkitBackdropFilter: 'blur(12px)',
+                  animation: 'fadeIn 0.2s ease-out',
+                }}
+              >
+                {/* Feels like */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ width: '34px', height: '34px', borderRadius: '10px', background: 'rgba(245,183,74,0.15)', color: '#f5b74a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                      <path d="M12 9v4M12 16h.01M8.5 21h7a2 2 0 002-2v-4.5a3 3 0 00-.5-1.5L14 8.5V4a2 2 0 10-4 0v4.5l-3 4.5a3 3 0 00-.5 1.5V19a2 2 0 002 2z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                    </svg>
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: '11px', color: '#8a90a6', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Feels Like</div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#eef0f7', marginTop: '2px' }}>{Math.round(weatherData.current.apparent_temperature)}°C</div>
+                  </div>
+                </div>
+
+                {/* Humidity */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ width: '34px', height: '34px', borderRadius: '10px', background: 'rgba(53,208,255,0.15)', color: '#35d0ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                      <path d="M12 2.69l5.66 5.66a8 8 0 11-11.31 0z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                    </svg>
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: '11px', color: '#8a90a6', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Humidity</div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#eef0f7', marginTop: '2px' }}>{weatherData.current.relative_humidity_2m}%</div>
+                  </div>
+                </div>
+
+                {/* Wind */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ width: '34px', height: '34px', borderRadius: '10px', background: 'rgba(52,211,153,0.15)', color: '#34d399', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                      <path d="M9.59 4.59A2 2 0 1111 8H2m10.59 11.41A2 2 0 1014 16H2m15.73-8.27A2.5 2.5 0 1119.5 12H2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                    </svg>
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: '11px', color: '#8a90a6', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Wind</div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#eef0f7', marginTop: '2px' }}>{weatherData.current.wind_speed_10m} <span style={{ fontSize: '11px', color: '#9aa0b6', fontWeight: 600 }}>km/h</span></div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
           </div>
 
           {/* stat pills */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '12px' }}>
-            {pills.map((p, i) => (
+            {livePills.map((p, i) => (
               <div
                 key={i}
                 className="lumi-border lumi-b-pill"
@@ -486,100 +757,236 @@ export default function LumiHome() {
                 top: '-10px',
               }}
             >
-              {/* Energy Overview */}
-              <div
-                className="lumi-energy"
-                style={{
-                  position: 'absolute',
-                  top: '6px',
-                  left: '2px',
-                  width: '248px',
-                  padding: '18px',
-                  borderRadius: '20px',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                  ...glass,
-                  height: '442px',
-                }}
+              {/* Slider for Left Side (Energy, Voice, AI) */}
+              <div 
+                style={{ position: 'absolute', top: '6px', left: '2px', width: '248px', height: '442px' }}
+                onMouseEnter={() => setIsSliderHovered(true)}
+                onMouseLeave={() => setIsSliderHovered(false)}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <div style={{ fontSize: '16px', fontWeight: 700 }}>Energy Overview</div>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                    <path d="M9 6l6 6-6 6" stroke="#8a90a6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </div>
-                <div style={{ fontSize: '12px', color: '#8a90a6', marginTop: '2px' }}>Today's Consumption</div>
-                <div style={{ marginTop: '10px' }}>
-                  <span style={{ fontSize: '32px', fontWeight: 800 }}>18.6</span>{' '}
-                  <span style={{ fontSize: '15px', color: '#9aa0b6', fontWeight: 600 }}>kWh</span>
-                </div>
-                <div style={{ fontSize: '13px', color: '#34d399', fontWeight: 600, marginTop: '2px' }}>↓ 12% vs yesterday</div>
-                {/* sparkline */}
-                <svg viewBox="0 0 240 66" width="100%" height="66" style={{ marginTop: '10px' }} preserveAspectRatio="none">
-                  <defs>
-                    <linearGradient id="spk" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0" stopColor="#34d399" stopOpacity=".45" />
-                      <stop offset="1" stopColor="#34d399" stopOpacity="0" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="M0,52 C20,50 30,40 46,42 C64,44 72,30 92,34 C110,38 118,20 140,26 C160,31 170,18 190,22 C210,26 224,12 240,16 L240,66 L0,66 Z"
-                    fill="url(#spk)"
-                  />
-                  <path
-                    d="M0,52 C20,50 30,40 46,42 C64,44 72,30 92,34 C110,38 118,20 140,26 C160,31 170,18 190,22 C210,26 224,12 240,16"
-                    fill="none"
-                    stroke="#34d399"
-                    strokeWidth="2"
-                  />
-                </svg>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#727890', marginTop: '2px' }}>
-                  <span>12 AM</span>
-                  <span>12 PM</span>
-                  <span>12 AM</span>
-                </div>
-                {/* breakdown */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '14px' }}>
+                {activeSliderIndex === 0 && (
                   <div
+                    className="lumi-energy lumi-border lumi-b-suggest"
                     style={{
-                      width: '64px',
-                      height: '65px',
-                      borderRadius: '50%',
-                      flex: '0 0 auto',
-                      background: 'conic-gradient(#8b6cff 0 45%, #4dd6ff 45% 65%, #6b7280 65% 80%, #34d399 80% 100%)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
+                      width: '100%',
+                      height: '100%',
+                      padding: '18px',
+                      borderRadius: '20px',
+                      ...glass,
+                      animation: 'slideInRight 0.4s ease-out',
                     }}
                   >
-                    <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: '#0a0b14' }} />
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: '12px', color: '#8a90a6', marginBottom: '6px' }}>Breakdown</div>
-                    {breakdown.map((b) => (
-                      <div key={b.label} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', marginBottom: '4px' }}>
-                        <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: b.color }} />
-                        <span style={{ flex: 1, color: '#c9cee0' }}>{b.label}</span>
-                        <span style={{ fontWeight: 700 }}>{b.pct}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div style={{ fontSize: '16px', fontWeight: 700 }}>Energy Overview</div>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                        <path d="M9 6l6 6-6 6" stroke="#8a90a6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#8a90a6', marginTop: '2px' }}>Today's Consumption</div>
+                    <div style={{ marginTop: '10px' }}>
+                      <span style={{ fontSize: '32px', fontWeight: 800 }}>18.6</span>{' '}
+                      <span style={{ fontSize: '15px', color: '#9aa0b6', fontWeight: 600 }}>kWh</span>
+                    </div>
+                    <div style={{ fontSize: '13px', color: '#34d399', fontWeight: 600, marginTop: '2px' }}>↓ 12% vs yesterday</div>
+                    {/* sparkline */}
+                    <svg viewBox="0 0 240 66" width="100%" height="66" style={{ marginTop: '10px' }} preserveAspectRatio="none">
+                      <defs>
+                        <linearGradient id="spk" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0" stopColor="#34d399" stopOpacity=".45" />
+                          <stop offset="1" stopColor="#34d399" stopOpacity="0" />
+                        </linearGradient>
+                      </defs>
+                      <path
+                        d="M0,52 C20,50 30,40 46,42 C64,44 72,30 92,34 C110,38 118,20 140,26 C160,31 170,18 190,22 C210,26 224,12 240,16 L240,66 L0,66 Z"
+                        fill="url(#spk)"
+                      />
+                      <path
+                        d="M0,52 C20,50 30,40 46,42 C64,44 72,30 92,34 C110,38 118,20 140,26 C160,31 170,18 190,22 C210,26 224,12 240,16"
+                        fill="none"
+                        stroke="#34d399"
+                        strokeWidth="2"
+                      />
+                    </svg>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#727890', marginTop: '2px' }}>
+                      <span>12 AM</span>
+                      <span>12 PM</span>
+                      <span>12 AM</span>
+                    </div>
+                    {/* breakdown */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '14px' }}>
+                      <div
+                        style={{
+                          width: '64px',
+                          height: '65px',
+                          borderRadius: '50%',
+                          flex: '0 0 auto',
+                          background: 'conic-gradient(#8b6cff 0 45%, #4dd6ff 45% 65%, #6b7280 65% 80%, #34d399 80% 100%)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: '#0a0b14' }} />
                       </div>
-                    ))}
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: '12px', color: '#8a90a6', marginBottom: '6px' }}>Breakdown</div>
+                        {breakdown.map((b) => (
+                          <div key={b.label} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', marginBottom: '4px' }}>
+                            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: b.color }} />
+                            <span style={{ flex: 1, color: '#c9cee0' }}>{b.label}</span>
+                            <span style={{ fontWeight: 700 }}>{b.pct}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div
+                      className="lumi-hover-strong"
+                      style={{
+                        marginTop: '14px',
+                        textAlign: 'center',
+                        padding: '10px',
+                        borderRadius: '12px',
+                        background: 'rgba(255,255,255,0.04)',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      View Full Report
+                    </div>
                   </div>
-                </div>
-                <div
-                  className="lumi-hover-strong"
-                  style={{
-                    marginTop: '14px',
-                    textAlign: 'center',
-                    padding: '10px',
-                    borderRadius: '12px',
-                    background: 'rgba(255,255,255,0.04)',
-                    border: '1px solid rgba(255,255,255,0.08)',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  View Full Report
-                </div>
+                )}
+
+                {activeSliderIndex === 1 && (
+                  <div
+                    className="lumi-border lumi-b-suggest"
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      padding: '18px',
+                      borderRadius: '20px',
+                      ...glass,
+                      animation: 'slideInRight 0.4s ease-out',
+                      display: 'flex',
+                      flexDirection: 'column',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '9px', fontSize: '16px', fontWeight: 700, marginBottom: '14px' }}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                        <path d="M5 10v4M9 6v12M13 3v18M17 8v8M21 11v2" stroke="#35d0ff" strokeWidth="2" strokeLinecap="round" />
+                      </svg>
+                      Voice Shortcuts
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '11px', flex: 1 }}>
+                      {shortcuts.map((v) => (
+                        <div
+                          key={v.label}
+                          className="lumi-hover-bright"
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '10px',
+                            padding: '13px 14px',
+                            borderRadius: '14px',
+                            background: v.bg,
+                            border: `1px solid ${v.bd}`,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <div style={{ color: v.color, display: 'flex' }}>
+                            <Svg html={ICONS[v.icon]} />
+                          </div>
+                          <span style={{ fontSize: '14px', fontWeight: 600 }}>{v.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div style={{ textAlign: 'center', marginTop: '14px' }}>
+                      <a href="#" style={{ fontSize: '13.5px', fontWeight: 600 }}>+ Add New Shortcut</a>
+                    </div>
+                  </div>
+                )}
+
+                {activeSliderIndex === 2 && (
+                  <div
+                    className="lumi-border lumi-b-suggest"
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      padding: '18px',
+                      borderRadius: '20px',
+                      ...glass,
+                      animation: 'slideInRight 0.4s ease-out',
+                      display: 'flex',
+                      flexDirection: 'column',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '9px', fontSize: '16px', fontWeight: 700 }}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 3l1.4 4.6L18 9l-4.6 1.4L12 15l-1.4-4.6L6 9l4.6-1.4L12 3z" fill="#8b6cff" />
+                      </svg>
+                      AI Suggestion
+                    </div>
+                    <div style={{ fontSize: '12.5px', color: '#8a90a6', marginTop: '2px' }}>Based on your routine</div>
+                    <div
+                      style={{
+                        marginTop: '14px',
+                        padding: '16px',
+                        borderRadius: '16px',
+                        background: 'rgba(255,255,255,0.04)',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        position: 'relative',
+                        flex: 1,
+                      }}
+                    >
+                      <div style={{ position: 'absolute', top: '12px', right: '12px', color: '#6d7284', cursor: 'pointer' }}>✕</div>
+                      <div style={{ display: 'flex', gap: '12px', flexDirection: 'column' }}>
+                        <div
+                          style={{
+                            width: '38px',
+                            height: '38px',
+                            borderRadius: '50%',
+                            flex: '0 0 auto',
+                            background: 'radial-gradient(circle at 40% 35%, #a892ff, #5b3ff0 60%, #1a1150)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                            <ellipse cx="9" cy="11" rx="1.2" ry="2" fill="#eafaff" />
+                            <ellipse cx="15" cy="11" rx="1.2" ry="2" fill="#eafaff" />
+                          </svg>
+                        </div>
+                        <div style={{ fontSize: '14px', lineHeight: 1.5, color: '#dfe3ef' }}>
+                          Looks like you often turn on AC at 9 PM. Want me to automate it?
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          position: 'absolute',
+                          bottom: '16px',
+                          left: '16px',
+                          right: '16px',
+                          textAlign: 'center',
+                          padding: '11px',
+                          borderRadius: '12px',
+                          background: 'linear-gradient(100deg,#8b6cff,#5b3ff0)',
+                          fontSize: '14px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          boxShadow: '0 6px 20px rgba(123,92,255,.4)',
+                        }}
+                      >
+                        Automate Now
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'center', gap: '6px', marginTop: '12px' }}>
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#8b6cff' }} />
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'rgba(255,255,255,.2)' }} />
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'rgba(255,255,255,.2)' }} />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Favorite Devices */}
@@ -588,7 +995,7 @@ export default function LumiHome() {
                 style={{
                   position: 'absolute',
                   left: '4px',
-                  top: '453px',
+                  bottom: '20px',
                   padding: '16px 18px',
                   borderRadius: '20px',
                   border: '1px solid rgba(255,255,255,0.08)',
@@ -663,269 +1070,10 @@ export default function LumiHome() {
           </div>
 
           {/* Ask Lumi bar */}
-          <div
-            className="lumi-border lumi-b-ask"
-            style={{
-              position: 'relative',
-              height: '62px',
-              flex: '0 0 auto',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '14px',
-              padding: '0 10px 0 20px',
-              borderRadius: '20px',
-              background: 'transparent',
-              backdropFilter: 'blur(7px)',
-              WebkitBackdropFilter: 'blur(7px)',
-            }}
-          >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-              <path d="M12 3l1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6L12 3z" fill="#8b6cff" />
-            </svg>
-            <input
-              placeholder="Ask Lumi anything..."
-              style={{
-                flex: 1,
-                background: 'transparent',
-                border: 'none',
-                outline: 'none',
-                color: '#eef0f7',
-                fontSize: '16px',
-                fontFamily: 'inherit',
-              }}
-            />
-            <div
-              onClick={toggleMic}
-              className={listening ? 'lumi-mic-live' : undefined}
-              title={listening ? 'Listening — stop voice reactive' : 'Enable voice reactive'}
-              style={{
-                width: '42px',
-                height: '42px',
-                borderRadius: '50%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: listening
-                  ? 'linear-gradient(150deg,#ff5d73,#e0364f)'
-                  : 'linear-gradient(150deg,#8b6cff,#5b3ff0)',
-                cursor: 'pointer',
-                boxShadow: listening ? '0 6px 20px rgba(224,54,79,.55)' : '0 6px 20px rgba(123,92,255,.5)',
-              }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                <rect x="9" y="3" width="6" height="11" rx="3" stroke="#fff" strokeWidth="1.7" />
-                <path d="M6 11a6 6 0 0012 0M12 17v3" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" />
-              </svg>
-            </div>
-          </div>
         </div>
 
-        {/* ---------- RIGHT ---------- */}
-        <div className="lumi-right" style={{ display: 'flex', flexDirection: 'column', gap: '14px', minHeight: 0 }}>
-          {/* Max AI */}
-          <div
-            className="lumi-border lumi-b-max"
-            style={{
-              position: 'relative',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '16px 20px',
-              borderRadius: '20px',
-              background: 'transparent',
-              backdropFilter: 'blur(7px)',
-              WebkitBackdropFilter: 'blur(7px)',
-            }}
-          >
-            <div>
-              <div style={{ fontSize: '18px', fontWeight: 800 }}>Max AI</div>
-              {micError ? (
-                <div style={{ fontSize: '11.5px', color: '#ff8ea3', fontWeight: 600, marginTop: '4px', maxWidth: '210px', lineHeight: 1.35 }}>
-                  {micError}
-                </div>
-              ) : (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '13px',
-                    color: listening ? '#ff5d73' : '#34d399',
-                    fontWeight: 600,
-                    marginTop: '2px',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: '7px',
-                      height: '7px',
-                      borderRadius: '50%',
-                      background: listening ? '#ff5d73' : '#34d399',
-                      boxShadow: listening ? '0 0 8px #ff5d73' : '0 0 8px #34d399',
-                      animation: listening ? 'lumiGlow 1s ease-in-out infinite' : undefined,
-                    }}
-                  />
-                  {listening ? 'Listening — speak or play music' : 'Online'}
-                </div>
-              )}
-            </div>
-            <div
-              style={{
-                width: '52px',
-                height: '52px',
-                borderRadius: '50%',
-                background: 'radial-gradient(circle at 40% 35%, #a892ff, #5b3ff0 60%, #1a1150)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" style={{ width: '60px', height: '52px' }}>
-                <ellipse cx="9" cy="11" rx="1.5" ry="2.4" fill="#eafaff" />
-                <ellipse cx="15" cy="11" rx="1.5" ry="2.4" fill="#eafaff" />
-              </svg>
-            </div>
-          </div>
-
-          {/* Voice Shortcuts */}
-          <div style={{ padding: '18px', borderRadius: '20px', ...glass, border: '1px solid rgba(255,255,255,0.07)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '9px', fontSize: '16px', fontWeight: 700, marginBottom: '14px' }}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                <path d="M5 10v4M9 6v12M13 3v18M17 8v8M21 11v2" stroke="#35d0ff" strokeWidth="2" strokeLinecap="round" />
-              </svg>
-              Voice Shortcuts
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '11px' }}>
-              {shortcuts.map((v) => (
-                <div
-                  key={v.label}
-                  className="lumi-hover-bright"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px',
-                    padding: '13px 14px',
-                    borderRadius: '14px',
-                    background: v.bg,
-                    border: `1px solid ${v.bd}`,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <div style={{ color: v.color, display: 'flex' }}>
-                    <Svg html={ICONS[v.icon]} />
-                  </div>
-                  <span style={{ fontSize: '14px', fontWeight: 600 }}>{v.label}</span>
-                </div>
-              ))}
-            </div>
-            <div style={{ textAlign: 'center', marginTop: '14px' }}>
-              <a href="#" style={{ fontSize: '13.5px', fontWeight: 600 }}>+ Add New Shortcut</a>
-            </div>
-          </div>
-
-          {/* AI Suggestion */}
-          <div
-            className="lumi-border lumi-b-suggest"
-            style={{
-              position: 'relative',
-              flex: 1,
-              minHeight: 0,
-              padding: '18px',
-              borderRadius: '20px',
-              background: 'transparent',
-              backdropFilter: 'blur(7px)',
-              WebkitBackdropFilter: 'blur(7px)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '9px', fontSize: '16px', fontWeight: 700 }}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                <path d="M12 3l1.4 4.6L18 9l-4.6 1.4L12 15l-1.4-4.6L6 9l4.6-1.4L12 3z" fill="#8b6cff" />
-              </svg>
-              AI Suggestion
-            </div>
-            <div style={{ fontSize: '12.5px', color: '#8a90a6', marginTop: '2px' }}>Based on your routine</div>
-            <div
-              style={{
-                marginTop: '14px',
-                padding: '16px',
-                borderRadius: '16px',
-                background: 'rgba(255,255,255,0.04)',
-                border: '1px solid rgba(255,255,255,0.08)',
-                position: 'relative',
-              }}
-            >
-              <div style={{ position: 'absolute', top: '12px', right: '12px', color: '#6d7284', cursor: 'pointer' }}>✕</div>
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <div
-                  style={{
-                    width: '38px',
-                    height: '38px',
-                    borderRadius: '50%',
-                    flex: '0 0 auto',
-                    background: 'radial-gradient(circle at 40% 35%, #a892ff, #5b3ff0 60%, #1a1150)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                    <ellipse cx="9" cy="11" rx="1.2" ry="2" fill="#eafaff" />
-                    <ellipse cx="15" cy="11" rx="1.2" ry="2" fill="#eafaff" />
-                  </svg>
-                </div>
-                <div style={{ fontSize: '14px', lineHeight: 1.5, color: '#dfe3ef' }}>
-                  Looks like you often turn on AC at 9 PM. Want me to automate it?
-                </div>
-              </div>
-              <div
-                style={{
-                  marginTop: '14px',
-                  textAlign: 'center',
-                  padding: '11px',
-                  borderRadius: '12px',
-                  background: 'linear-gradient(100deg,#8b6cff,#5b3ff0)',
-                  fontSize: '14px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  boxShadow: '0 6px 20px rgba(123,92,255,.4)',
-                }}
-              >
-                Automate Now
-              </div>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '6px', marginTop: '12px' }}>
-              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#8b6cff' }} />
-              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'rgba(255,255,255,.2)' }} />
-              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'rgba(255,255,255,.2)' }} />
-            </div>
-          </div>
-
-          {/* Security Live Feed */}
-          <div style={{ padding: '18px', borderRadius: '20px', ...glass, border: '1px solid rgba(255,255,255,0.07)' }}>
-            <div style={{ fontSize: '16px', fontWeight: 700, marginBottom: '12px' }}>Security Live Feed</div>
-            <div style={{ position: 'relative', height: '118px', borderRadius: '16px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.08)' }}>
-              <div className="lumi-img-empty">Camera feed</div>
-              <div style={{ position: 'absolute', top: '10px', left: '12px', fontSize: '13px', fontWeight: 700, textShadow: '0 1px 4px #000' }}>Main Door</div>
-              <div style={{ position: 'absolute', top: '30px', left: '12px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, color: '#34d399' }}>
-                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#34d399', animation: 'lumiGlow 1.5s ease-in-out infinite' }} />
-                Live
-              </div>
-              <div style={{ position: 'absolute', top: '8px', right: '10px', color: '#fff' }}>›</div>
-              <div style={{ position: 'absolute', left: '10px', bottom: '10px', width: '30px', height: '30px', borderRadius: '50%', background: 'rgba(0,0,0,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>‹</div>
-              <div style={{ position: 'absolute', right: '10px', bottom: '10px', width: '30px', height: '30px', borderRadius: '50%', background: 'rgba(0,0,0,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-                  <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
-                </svg>
-              </div>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '6px', marginTop: '12px' }}>
-              <span style={{ width: '18px', height: '5px', borderRadius: '3px', background: '#8b6cff' }} />
-              <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: 'rgba(255,255,255,.2)' }} />
-              <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: 'rgba(255,255,255,.2)' }} />
-              <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: 'rgba(255,255,255,.2)' }} />
-            </div>
-          </div>
-        </div>
+        {/* The right column held only the Max AI card; with that gone the
+            grid is two columns and the scene gets the width back. */}
       </div>
     </div>
   )

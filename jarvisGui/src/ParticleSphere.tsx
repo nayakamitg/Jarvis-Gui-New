@@ -4,9 +4,10 @@ import { vertexShader, fragmentShader } from './sphereShaders'
 
 /**
  * Standalone animated particle sphere (the same shader used by JarvisCrypto).
- * Fills its parent container. Optionally reacts to microphone loudness when an
- * `analyserRef` (e.g. from useMicLevel) is supplied — the sphere booms and
- * pulses with input level.
+ * Fills its parent container. Optionally reacts to loudness when an
+ * `analyserRef` is supplied — the sphere booms and pulses with the level. The
+ * source is the caller's business: `useMicLevel` for what the room is saying,
+ * `useConversation`'s voice analyser for what the assistant is saying.
  */
 type ParticleSphereProps = {
   particleCount?: number
@@ -29,6 +30,14 @@ export default function ParticleSphere({
   audioReactivity = 1,
 }: ParticleSphereProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
+
+  // Read through a ref rather than closed over, so the caller can turn the
+  // response up when the assistant starts speaking without this effect
+  // re-running — rebuilding the scene mid-sentence is a visible hitch.
+  const reactivityRef = useRef(audioReactivity)
+  useEffect(() => {
+    reactivityRef.current = audioReactivity
+  }, [audioReactivity])
 
   useEffect(() => {
     const wrap = wrapRef.current
@@ -107,7 +116,7 @@ export default function ParticleSphere({
       // fast attack, slower release for a punchy "boom"
       audioLevel = target > audioLevel ? audioLevel + (target - audioLevel) * 0.6 : audioLevel + (target - audioLevel) * 0.12
       // Scale the response so callers can tune how reactive the sphere is.
-      const level = audioLevel * audioReactivity
+      const level = audioLevel * reactivityRef.current
       uniforms.uAudio.value = level
 
       wrap.style.transform = 'scale(' + (1 + level * 0.16) + ')'
@@ -135,7 +144,12 @@ export default function ParticleSphere({
       geo.dispose()
       mat.dispose()
     }
-  }, [particleCount, rotationSpeed, glowIntensity, audioReactivity])
+    // `analyserRef`/`bufRef` are deliberately absent: the loop reads `.current`
+    // every frame, and listing them would rebuild the whole scene whenever the
+    // caller swapped audio source — which is exactly what happens when the
+    // assistant starts talking.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [particleCount, rotationSpeed, glowIntensity])
 
   return <div ref={wrapRef} style={{ position: 'absolute', inset: 0 }} />
 }

@@ -50,6 +50,41 @@
     opacity: 1;
   }
 }
+
+/* Max AI's eyes. Squashing the ellipse is what reads as a blink — the lid
+   comes down, it does not fade out. The closed part is a sliver of the cycle
+   because a slow blink looks like the thing is falling asleep. */
+@keyframes lumiBlink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95%,
+  97% {
+    transform: scaleY(0.08);
+  }
+}
+
+.lumi-eye {
+  /* Scale about the eye's own middle, so the lid closes onto its centre line
+     rather than collapsing towards the top of the SVG. */
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lumiBlink 4.2s ease-in-out infinite;
+}
+
+/* Both eyes on one timeline, no offset. An earlier version delayed the right
+   eye by 60ms on the theory that a perfectly matched blink looks mechanical —
+   but the lid is only down for about 2% of the 4.2s cycle, roughly 84ms, so
+   60ms of that is most of a blink and it read as two eyes blinking in turn. */
+
+@media (prefers-reduced-motion: reduce) {
+  .lumi-eye {
+    animation: none;
+  }
+}
+
 .lumi-root ::-webkit-scrollbar {
   width: 0;
   height: 0;
@@ -187,7 +222,7 @@ body {
 }
 @media (max-width: 1280px) {
   .lumi-grid {
-    grid-template-columns: 200px 1fr 290px !important;
+    grid-template-columns: 200px 1fr !important;
   }
   .lumi-logo {
     width: 300px !important;
@@ -251,9 +286,6 @@ body {
   .lumi-center {
     order: 1;
   }
-  .lumi-right {
-    order: 2;
-  }
   .lumi-scene {
     min-height: auto !important;
     display: flex !important;
@@ -290,3 +322,84 @@ body {
     grid-template-columns: 1fr 1fr !important;
   }
 }
+
+/* --- blocked pop-ups ------------------------------------------------------
+   The assistant can ask this page to open a URL on the user's real screen.
+   Chrome only allows that while a click or keypress is still recent, so when
+   it refuses, the page becomes a button here instead of being lost. */
+
+.lumi-blocked-opens {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(560px, 92vw);
+}
+
+.lumi-blocked-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(24, 20, 44, 0.97), rgba(14, 12, 26, 0.97));
+  border: 1px solid rgba(139, 108, 255, 0.4);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+  color: #c9cee0;
+  animation: lumi-blocked-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes lumi-blocked-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.lumi-blocked-open a {
+  color: #c7bcff;
+  font-weight: 700;
+  text-decoration: none;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(139, 108, 255, 0.18);
+  border: 1px solid rgba(139, 108, 255, 0.45);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+  transition: all 0.15s;
+}
+.lumi-blocked-open a:hover {
+  color: #fff;
+  background: rgba(139, 108, 255, 0.32);
+}
+
+.lumi-blocked-open button {
+  background: transparent;
+  border: none;
+  color: #6d7284;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+  margin-left: auto;
+}
+.lumi-blocked-open button:hover {
+  color: #fff;
+}
+
+@keyframes slideInRight {
+  from {
+    transform: translateX(30px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
